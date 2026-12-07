@@ -24,6 +24,7 @@ from .normalize import normalize
 from .privacy import Gate
 from . import reason
 from . import evals as E
+from .site_data import split as split_site_data
 
 STAGES = [
     ("privacy", "Privacy gate"),
@@ -407,10 +408,9 @@ def export(result_v1, result_v0=None, site_dir=None):
     run["meta"]["weak_spots"] = ws
     run["leak_count"] = len(leaks)
     (site / "run.json").write_text(json.dumps(run, default=str))
-    (site / "leaks.json").write_text(json.dumps(leaks, default=str, separators=(",", ":")))
     (site / "spend.json").write_text(json.dumps(spend, default=str, separators=(",", ":")))
-    (site / "records.json").write_text(json.dumps(r["records"], default=str, separators=(",", ":")))
-    (site / "trips.json").write_text(json.dumps(trips, default=str, separators=(",", ":")))
+    split_site_data(json.loads(json.dumps(leaks, default=str)), json.loads(json.dumps(r["records"], default=str)),
+                    json.loads(json.dumps(trips, default=str)), run["meta"]["period"], site)
     (site / "events.json").write_text(json.dumps(r["events"], default=str))
 
 

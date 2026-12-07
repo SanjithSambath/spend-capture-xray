@@ -6,7 +6,20 @@ const cache = {};
 let RUN = null;
 let LIVE = false;
 
-const load = (name) => (cache[name] ||= fetch(`data/${name}.json`, { cache: "no-store" }).then((r) => r.json()));
+const load = (name) => (cache[name] ||= fetch(`data/${name}.json`).then((r) => r.json()));
+/* Must match shard() in xray/site_data.py */
+const shard = (id) => { let h = 0; for (let i = 0; i < id.length; i++) h = (Math.imul(h, 31) + id.charCodeAt(i)) >>> 0; return String(h % 64).padStart(2, "0"); };
+async function loadIndex() {
+  return (cache._index ||= load("leaks_index").then((d) => d.rows.map((r) => {
+    const o = Object.fromEntries(d.cols.map((c, i) => [c, r[i]]));
+    o.savings = { low: o.s_low, base: o.s_base, high: o.s_high };
+    o.in_program = !!o.in_program;
+    o.recoverable = !!o.recoverable;
+    return o;
+  })));
+}
+const loadBundle = async (id) => (await load(`leak/${shard(id)}`))[id];   /* { leak, trip, records } */
+const loadRec = async (id) => (await load(`rec/${shard(id)}`))[id];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 /* ---------------- formatting ---------------- */
@@ -42,6 +55,16 @@ function setFix(id, v) {
   localStorage.setItem(FIXKEY, JSON.stringify(s));
 }
 window.decide = (id, v) => { setFix(id, v); refresh(); };
+/* Approved fixes, summed from the run's own savings ranges (top 20 fixes are proposed). */
+function approved() {
+  const st = fixState();
+  const list = RUN.clusters.slice(0, 20).filter((c) => st[c.id] === "approved");
+  return list.reduce((a, c) => ({ low: a.low + c.savings.low, base: a.base + c.savings.base, high: a.high + c.savings.high, n: a.n + 1 }), { low: 0, base: 0, high: 0, n: 0 });
+}
+const approvedLine = () => {
+  const ap = approved();
+  return ap.n ? `<span class="ok-text">Approved ${range(ap)}</span> · ${ap.n} of 20 fixes` : `No fixes approved yet · <a href="#/fixes">Review fixes</a>`;
+};
 window.resetFixes = () => { localStorage.removeItem(FIXKEY); refresh(); };
 function refresh() {
   const open = $drawer.dataset.open;
@@ -158,7 +181,7 @@ function overview() {
     ${kpi("Total travel spend", link(money(h.total_spend), { kind: "spend" }), `${int(h.leaked_bookings + h.rate_leaks)} bookings flagged`, "", "kpi-hero")}
     ${kpi("Spend outside program", link(money(h.outside_spend), { kind: "spend", status: "leak" }, "leak"), `${pct(h.outside_share)} of total travel spend`, "", "kpi-leak")}
     ${kpi("Recoverable spend", link(money(h.recoverable_spend), { kind: "leaks", recoverable: "1" }), "Could move into the program")}
-    ${kpi("Recoverable savings", link(range(h.savings), { kind: "leaks", recoverable: "1" }), `Base ${money(h.savings.base)} at ${pct(m.assumptions.realization.base, 0)} realization`)}
+    ${kpi("Recoverable savings", link(range(h.savings), { kind: "leaks", recoverable: "1" }), `Base ${money(h.savings.base)} at ${pct(m.assumptions.realization.base, 0)} realization<div class="kpi-approved">${approvedLine()}</div>`)}
     ${kpi("Program adoption", pct(h.adoption_by_booking, 0), `By booking · ${link(int(h.rate_leaks), { kind: "leaks", type: "L9" })} off-contract hotel rates`)}
   </div>
   <div class="grid g-2-1">
@@ -183,18 +206,12 @@ function overview() {
 }
 
 async function drawTrend() {
-  const leaks = await load("leaks");
+  const sm = await load("summary");
   const el = document.getElementById("trend");
   if (!el) return;
-  const [s, e] = RUN.meta.period;
-  const months = [];
-  for (let d = new Date(s + "T00:00:00"); d <= new Date(e + "T00:00:00"); d.setMonth(d.getMonth() + 1)) months.push(d.toISOString().slice(0, 7));
+  const months = sm.months;
   const cats = ["hotel", "air", "travel_agency"];
-  const agg = Object.fromEntries(months.map((m) => [m, { hotel: 0, air: 0, travel_agency: 0 }]));
-  for (const u of leaks) {
-    const mk = (u.date || "").slice(0, 7);
-    if (agg[mk] && u.leaked) agg[mk][cats.includes(u.category) ? u.category : "hotel"] += u.leaked;
-  }
+  const agg = Object.fromEntries(months.map((m, i) => [m, { hotel: sm.hotel[i], air: sm.air[i], travel_agency: sm.travel_agency[i] }]));
   const max = Math.max(...months.map((m) => cats.reduce((a, c) => a + agg[m][c], 0)));
   const nice = Math.ceil(max / 2e5) * 2e5;
   const W = 640, H = 220, L = 44, B = 24, bw = (W - L) / months.length;
@@ -239,10 +256,9 @@ async function leakDetail(cid, leakId) {
   const cl = RUN.clusters.find((c) => c.id === cid);
   if (!cl) return overview();
   $app.innerHTML = `<div class="loading">Loading leak analysis…</div>`;
-  const [leaks, recs, trips] = await Promise.all([load("leaks"), load("records"), load("trips")]);
-  const byId = Object.fromEntries(leaks.map((u) => [u.id, u]));
-  const u = byId[leakId] || byId[cl.members[0]];
-  const trip = trips[u.trip];
+  const [index, b] = await Promise.all([loadIndex(), loadBundle(leakId && cl.members.includes(leakId) ? leakId : cl.members[0])]);
+  const byId = Object.fromEntries(index.map((x) => [x.id, x]));
+  const { leak: u, trip, records: recs } = b;
   const st = fixState()[cl.id];
   const cites = (cl.citations || []).map((id) => `<a class="rec-id" href="javascript:openRecord('${id}')">${esc(id)}</a>`).join(" ");
   const members = cl.members.map((id) => byId[id]).filter(Boolean);
@@ -274,7 +290,7 @@ async function leakDetail(cid, leakId) {
 function fixBlock(cl) {
   const st = fixState()[cl.id];
   return `<p class="lead">${esc(cl.fix)}</p>
-    <dl class="kv"><dt>Owner</dt><dd>${esc(cl.fix_owner)}</dd><dt>Recoverable savings</dt><dd>${link(range(cl.savings), { kind: "leaks", cluster: cl.id, recoverable: "1" })} <span class="muted">base ${money(cl.savings.base)}</span></dd><dt>Bookings</dt><dd>${int(cl.n)}</dd><dt>Status</dt><dd>${statusChip(st)}</dd></dl>
+    <dl class="kv"><dt>Owner</dt><dd>${esc(cl.fix_owner)}</dd><dt>Recoverable savings</dt><dd>${link(range(cl.savings), { kind: "leaks", cluster: cl.id, recoverable: "1" })} <span class="muted">base ${money(cl.savings.base)}</span></dd><dt>Bookings</dt><dd>${int(cl.n)}</dd><dt>Status</dt><dd>${statusChip(st)}</dd><dt>Approved to date</dt><dd>${approvedLine()}</dd></dl>
     <div class="actions">${st ? `<button class="btn" onclick="decide('${cl.id}', null)">Undo decision</button>` : `<button class="btn btn-primary" onclick="decide('${cl.id}','approved')">Approve fix</button><button class="btn" onclick="decide('${cl.id}','rejected')">Reject</button>`}</div>`;
 }
 
@@ -552,7 +568,7 @@ function startLive() {
   es.onmessage = (m) => applyEvent(JSON.parse(m.data));
   es.addEventListener("end", async () => {
     es.close();
-    for (const k of Object.keys(cache)) delete cache[k];
+    for (const k of Object.keys(cache)) delete cache[k];  /* includes _index */
     RUN = await load("run");
     renderHeader();
     go.disabled = false;
@@ -607,8 +623,7 @@ async function records(p) {
         { key: "usd", label: "Amount (USD)", align: "r", fmt: (v, r) => `<span class="${r.status === "leak" ? "leak" : ""}">${money(v, { exact: true })}</span>` },
       ], objs, { sort: "usd", limit, more: q({ ...p, limit: limit + 500 }), onRow: (r) => openRecord(r.id, r) }), { flush: true })}`;
   } else {
-    const leaks = await load("leaks");
-    let rows = leaks;
+    let rows = await loadIndex();
     const cl = p.cluster ? RUN.clusters.find((c) => c.id === p.cluster) : null;
     if (cl) { const s = new Set(cl.members); rows = rows.filter((u) => s.has(u.id)); }
     for (const f of LEAK_FILTERS) {
@@ -660,9 +675,8 @@ function matchedTable(list, primaryId) {
 
 window.openClusterDrawer = async (id) => {
   const cl = RUN.clusters.find((c) => c.id === id);
-  const [leaks, recs, trips] = await Promise.all([load("leaks"), load("records"), load("trips")]);
-  const u = leaks.find((x) => x.id === cl.members[0]);
-  const list = tripRecords(u, trips[u.trip], recs);
+  const { leak: u, trip, records: recs } = await loadBundle(cl.members[0]);
+  const list = tripRecords(u, trip, recs);
   showDrawer("cluster:" + id, `
     <div class="dr-head"><div><div class="dr-kicker">Leak ${esc(cl.id)} · ${cl.types.map(typeChip).join(" ")}</div><h2>${esc(cl.title)}</h2></div><button class="icon-btn" onclick="closeDrawer()" aria-label="Close">${icon("x")}</button></div>
     <div class="dr-kpis">
@@ -677,11 +691,11 @@ window.openClusterDrawer = async (id) => {
 };
 
 window.openBookingDrawer = async (id) => {
-  const [leaks, recs, trips] = await Promise.all([load("leaks"), load("records"), load("trips")]);
-  const u = leaks.find((x) => x.id === id);
-  if (!u) return openRecord(id);
+  const b = await loadBundle(id);
+  if (!b) return openRecord(id, null, true);
+  const { leak: u, trip, records: recs } = b;
   const cl = RUN.clusters.find((c) => c.members.includes(u.id));
-  const list = tripRecords(u, trips[u.trip], recs);
+  const list = tripRecords(u, trip, recs);
   showDrawer("booking:" + id, `
     <div class="dr-head"><div><div class="dr-kicker">Booking · ${typeChip(u.type)} ${esc(LT()[u.type])}</div><h2 class="mono-h">${esc(u.id)}</h2><div class="muted small">${esc(u.vendor)} · ${esc(u.city || "City unknown")} · ${fmtDate(u.date)} · ${esc(u.lob)}</div></div><button class="icon-btn" onclick="closeDrawer()" aria-label="Close">${icon("x")}</button></div>
     <div class="dr-kpis">
@@ -696,14 +710,14 @@ window.openBookingDrawer = async (id) => {
     <div class="dr-foot">${cl ? `<a class="btn btn-primary" href="#/leak/${cl.id}/${u.id}">Open in leak analysis</a>` : ""}</div>`);
 };
 
-window.openRecord = async (id, spendRow) => {
-  const [recs, leaks] = await Promise.all([load("records"), load("leaks")]);
-  if (leaks.find((x) => x.id === id)) return openBookingDrawer(id);
-  const r = recs[id];
+window.openRecord = async (id, spendRow, notLeak) => {
+  if (!notLeak && (await loadBundle(id))) return openBookingDrawer(id);
+  const r = await loadRec(id);
   let body = "";
   if (r) body = `<dl class="kv">${Object.entries(r).filter(([k, v]) => v !== "" && v != null && k !== "id" && k !== "source").map(([k, v]) => `<dt>${esc(((REC_FIELDS[r.source] || []).find(([kk]) => kk === k) || [k, cap(k.replace(/_/g, " "))])[1])}</dt><dd>${fieldVal(k, v)}</dd>`).join("")}</dl>`;
   else if (spendRow) body = `<dl class="kv"><dt>Source</dt><dd>${esc(SRC_LABEL[spendRow.source] || spendRow.source)}</dd><dt>Supplier</dt><dd>${esc(spendRow.vendor)}</dd><dt>Amount</dt><dd>${money(spendRow.usd, { exact: true })}</dd><dt>Category</dt><dd>${esc(CATEGORY[spendRow.category] || spendRow.category)}</dd><dt>Channel</dt><dd>${spendRow.status === "leak" ? "Outside program" : "In program"}</dd><dt>Region</dt><dd>${esc(spendRow.region)}</dd><dt>Line of business</dt><dd>${esc(spendRow.lob)}</dd><dt>Trip</dt><dd class="mono">${esc(spendRow.trip)}</dd></dl>`;
-  const owner = leaks.find((u) => u.records.includes(id));
+  const ownerId = spendRow && spendRow.leak && spendRow.leak !== id ? spendRow.leak : null;
+  const owner = ownerId ? (await loadBundle(ownerId))?.leak : null;
   showDrawer("record:" + id, `
     <div class="dr-head"><div><div class="dr-kicker">${esc(SRC_LABEL[r?.source || spendRow?.source] || "Record")}</div><h2 class="mono-h">${esc(id)}</h2></div><button class="icon-btn" onclick="closeDrawer()" aria-label="Close">${icon("x")}</button></div>
     <section class="dr-sec">${body || `<p class="muted">Program spend line with no flagged booking.</p>`}</section>
@@ -717,6 +731,13 @@ function renderHeader() {
   document.getElementById("period").textContent = `${fmtDate(m.period[0])} – ${fmtDate(m.period[1])}`;
   document.getElementById("period-opt").textContent = `${fmtMonth(m.period[0])} – ${fmtMonth(m.period[1])}`;
 }
+window.toggleRail = (open) => {
+  const r = document.querySelector(".rail");
+  const on = open ?? !r.classList.contains("open");
+  r.classList.toggle("open", on);
+  document.getElementById("rail-scrim").classList.toggle("open", on);
+};
+document.addEventListener("click", (e) => { if (e.target.closest(".rail nav a")) toggleRail(false); });
 window.toggleMenu = (id) => {
   document.querySelectorAll(".menu").forEach((x) => { if (x.id !== id) x.hidden = true; });
   const el = document.getElementById(id);
