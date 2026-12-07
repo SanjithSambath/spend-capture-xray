@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spend-Capture X-Ray · synthetic demo</title>
+<meta name="description" content="Finds corporate travel spend bought outside the managed program. Synthetic client with planted ground truth.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='none' stroke='%23d9480f' stroke-width='4'/><circle cx='16' cy='16' r='4' fill='%23d9480f'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="#/"><span class="mark"></span>Spend-Capture X-Ray</a>
+    <nav>
+      <a href="#/" data-nav="overview">Overview</a>
+      <a href="#/run" data-nav="run">Run</a>
+      <a href="#/fixes" data-nav="fixes">Fixes</a>
+      <a href="#/evals" data-nav="evals">Evals</a>
+      <a href="#/records?kind=spend" data-nav="records">Records</a>
+    </nav>
+    <span class="badge" title="Every person, record and dollar on this site is generated. AgentMail is used as a fictional client name.">Synthetic data</span>
+  </div>
+</header>
+<main id="app" class="wrap"><p class="muted loading">Loading run…</p></main>
+<aside id="drawer" class="drawer" hidden></aside>
+<footer class="wrap foot">
+  Synthetic client and records, generated with planted ground truth. Code computes every dollar; models only read messy text and explain.
+  <a href="https://github.com/SanjithSambath/spend-capture-xray">Source</a>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
