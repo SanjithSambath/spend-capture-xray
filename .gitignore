@@ -6,3 +6,4 @@ __pycache__/
 spend-xray/
 .DS_Store
 .vercel
+.env*
