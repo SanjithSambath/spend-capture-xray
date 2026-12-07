@@ -97,7 +97,6 @@ p { margin: 0 0 var(--s2); }
 .menu-item .ic { color: var(--gbt-blue); margin-top: 2px; }
 .menu-item span { display: flex; flex-direction: column; }
 .menu-note { font-size: 12px; color: var(--ink-3); padding: 8px 10px 4px; border-top: 1px solid var(--line-2); margin-top: 6px; }
-.runinfo { color: var(--ink-3); font-size: 12px; margin-left: 6px; }
 
 #app { padding: var(--s6) var(--s6) 64px; max-width: 1480px; }
 

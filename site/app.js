@@ -716,7 +716,6 @@ function renderHeader() {
   document.getElementById("client-name").textContent = m.client.name;
   document.getElementById("period").textContent = `${fmtDate(m.period[0])} – ${fmtDate(m.period[1])}`;
   document.getElementById("period-opt").textContent = `${fmtMonth(m.period[0])} – ${fmtMonth(m.period[1])}`;
-  document.getElementById("runinfo").textContent = `Run v${m.version} · ${m.runtime_s} s · ${fmtDate(m.generated)}`;
 }
 window.toggleMenu = (id) => {
   document.querySelectorAll(".menu").forEach((x) => { if (x.id !== id) x.hidden = true; });
