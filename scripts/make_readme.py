@@ -70,7 +70,7 @@ README = f"""# Spend-Capture X-Ray
 Finds the corporate travel spend that is bought outside the managed travel program, sizes what it
 costs, explains why each leak happened, and proposes fixes a person can approve.
 
-**All data here is synthetic.** "{m['client']['name']}" is a fictional {m['client']['employees']:,}-person
+**All data here is synthetic.** "{m['client']['name']}" is a synthetic {m['travelers']:,}-traveler
 client generated with planted ground truth. No real company, traveler or card appears anywhere.
 
 ## The problem

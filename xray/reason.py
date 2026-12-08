@@ -49,7 +49,7 @@ def rule_votes(u):
         if s.get("traveler_tickets", 0) >= 3 and s.get("traveler_carrier_share", 0) >= 0.6:
             votes.append("loyalty")
         return votes
-    if not s.get("market_has_program_hotels"):
+    if s.get("market_has_program_hotels") is False:   # None = market unknown: no content_gap claim
         return ["content_gap"]
     if s.get("paid_vs_program") and s["paid_vs_program"] < 0.97:
         votes.append("price")
@@ -144,6 +144,8 @@ def size(leaks, ctx):
         rec = True
         if cause == "content_gap" or u["cf"] is None:
             rec = False
+        elif not u["in_program"] and u["paid"] <= u["cf"]:
+            rec = False   # it cost less outside: moving it in would cost more
         elif cause == "loyalty" and u["category"] == "hotel" and not u["in_program"]:
             rec = ctx.chain_preferred(u["city"], u["chain"]) if u["chain"] else False
         u["recoverable"] = rec
@@ -159,22 +161,12 @@ def size(leaks, ctx):
 
 
 def cluster_key(u):
-    c, t = u["root_cause"], u["type"]
-    if t == "L9":
-        return ("L9", "rate_not_loaded", u["city"])
-    if t == "L5":
-        return ("L5", "regional_agency", "Japan")
-    if c == "content_gap":
-        return ("hotel", "content_gap", u["city"])
-    if c == "loyalty":
-        return (t if t == "L1" else "hotel", "loyalty", u["vendor"])
-    if c == "price":
-        return (t, "price", u["vendor"])
-    if c == "last_minute":
-        return ("L1", "last_minute", "all teams")
-    if c == "attachment_gap":
-        return ("L4", "attachment_gap", "all regions")
-    return (t, c, u["region"])
+    """One cluster per fix: root cause, split by air vs hotel where the fix differs.
+    Cities, vendors and teams are listed inside the cluster, not split into new ones."""
+    c = u["root_cause"]
+    if c in ("loyalty", "price"):
+        return (c, "air" if u["category"] == "air" else "hotel")
+    return (c, "all")
 
 
 def build_clusters(leaks):
@@ -185,7 +177,7 @@ def build_clusters(leaks):
     for i, (k, us) in enumerate(groups.items()):
         types = sorted({u["type"] for u in us})
         cl = {
-            "key": list(k), "types": types, "root_cause": k[1], "scope": k[2], "n": len(us),
+            "key": list(k), "types": types, "root_cause": k[0], "scope": k[1], "n": len(us),
             "leaked": round(sum(u["leaked"] for u in us), 2),
             "recoverable_spend": round(sum(u["recoverable_spend"] for u in us), 2),
             "paid": round(sum(u["paid"] for u in us), 2),
@@ -212,17 +204,24 @@ def top_counts(it, n=5):
     return sorted(d.items(), key=lambda kv: -kv[1])[:n]
 
 
+def _names(pairs, n=3):
+    names = [k for k, _ in pairs[:n]]
+    return ", ".join(names[:-1]) + (" and " if len(names) > 1 else "") + names[-1] if names else ""
+
+
 def default_title(c):
     rc, scope = c["root_cause"], c["scope"]
     return {
-        "rate_not_loaded": f"Negotiated rate not applied in {scope}",
-        "regional_agency": f"Japan books through a local agency",
-        "content_gap": f"No program hotels in {scope}",
-        "loyalty": f"{scope} loyalty bookings outside the program",
-        "price": f"Cheaper {scope} fares/rates found outside",
+        "rate_not_loaded": "Program hotels booked without the negotiated rate",
+        "regional_agency": "Japan books through a local agency",
+        "content_gap": f"No program hotels in {_names(c['cities'], 4)}",
+        "loyalty": "Frequent flyers booking their airline direct" if scope == "air"
+                   else "Hotel loyalty members booking the brand direct",
+        "price": "Cheaper fares found outside the program" if scope == "air"
+                 else "Cheaper hotel rates found outside the program",
         "last_minute": "Last-minute tickets bought direct",
         "attachment_gap": "Program flights without a program hotel",
-    }.get(rc, f"{rc} · {scope}")
+    }.get(rc, rc)
 
 
 EXPLAIN_SYSTEM = (
@@ -277,15 +276,32 @@ def evidence_for(cl, by_id, records):
     }
 
 
-FIX_TEMPLATES = {
-    "rate_not_loaded": ("Run a rate-loading audit for {scope} program hotels and fix the missing negotiated rate codes.", "Hotel sourcing"),
-    "regional_agency": ("Consolidate Japan onto the global program: route the local agency's bookings through the program or onboard it as a partner.", "Program manager"),
-    "content_gap": ("Add program hotel content in {scope} (negotiate 2-3 properties or add OTA content to the booking tool).", "Hotel sourcing"),
-    "loyalty": ("Make {scope} bookable in the program with loyalty points and member benefits, and tell travelers.", "Program manager"),
-    "price": ("Audit program prices against {scope} and add price assurance / rate matching.", "Supplier management"),
-    "last_minute": ("Speed up last-minute booking for {scope}: mobile booking and a 24h agent line.", "Program manager"),
-    "attachment_gap": ("Prompt for a program hotel at flight booking and send a post-booking nudge ({scope}).", "Booking tool owner"),
-}
+def fix_for(cl):
+    """Template fix (used when no model text): one fix per cluster, naming where it applies."""
+    rc, scope = cl["root_cause"], cl["scope"]
+    cities, vendors = _names(cl["cities"], 4), _names(cl["vendors"], 3)
+    t = {
+        ("rate_not_loaded", "all"): (f"Audit rate loading at the program hotels where the negotiated rate did not "
+                                     f"apply (most in {cities}) and correct the rate codes in the booking tool.",
+                                     "Hotel sourcing"),
+        ("regional_agency", "all"): ("Consolidate Japan onto the global program: route the local agency's bookings "
+                                     "through the program or onboard it as a partner.", "Program manager"),
+        ("content_gap", "all"): (f"Source two or three program hotels each in {cities}, or add bookable hotel "
+                                 f"content for those cities in the booking tool.", "Hotel sourcing"),
+        ("loyalty", "air"): (f"Tell frequent flyers that program tickets earn the same miles and status, and check "
+                             f"the booking tool shows the direct-channel fares of {vendors}.", "Program manager"),
+        ("loyalty", "hotel"): (f"Load {vendors} member rates into the booking tool and tell travelers that program "
+                               f"stays still earn points and elite nights.", "Hotel sourcing"),
+        ("price", "air"): (f"Compare program fares with the public fares travelers found on {vendors} and turn on "
+                           f"a fare-match check in the booking tool.", "Supplier management"),
+        ("price", "hotel"): (f"Turn on rate assurance so the booking tool matches lower public rates from "
+                             f"{vendors}.", "Supplier management"),
+        ("last_minute", "all"): ("Speed up last-minute booking: mobile booking, a 24-hour agent line, and a fast "
+                                 "approval path for trips inside 48 hours.", "Program manager"),
+        ("attachment_gap", "all"): ("Offer a program hotel when a flight is booked and nudge travelers who have no "
+                                    "hotel three days before departure.", "Booking tool owner"),
+    }
+    return t.get((rc, scope), ("Review these bookings.", "Program manager"))
 
 
 def explain(clusters, leaks, records, llm, emit=lambda **k: None, top=20):
@@ -303,7 +319,7 @@ def explain(clusters, leaks, records, llm, emit=lambda **k: None, top=20):
     done = 0
     with ThreadPoolExecutor(max_workers=CFG["workers"]) as ex:
         for wi, (cl, out, allowed, ev) in enumerate(ex.map(work, todo)):
-            fix_t, owner = FIX_TEMPLATES.get(cl["root_cause"], ("Review these bookings.", "Program manager"))
+            fix_t, owner = fix_for(cl)
             if out:
                 cites = [c for c in out["citations"] if c in allowed]
                 cl.update({"title": out["title"], "cause_text": out["root_cause"], "explanation": out["explanation"],
@@ -312,16 +328,16 @@ def explain(clusters, leaks, records, llm, emit=lambda **k: None, top=20):
             else:
                 s0 = ev["samples"][0]
                 cl.update({"cause_text": ROOT_CAUSES[cl["root_cause"]] + ".",
-                           "explanation": f"{cl['n']} bookings ({', '.join(cl['types'])}) share this cause. "
-                                          f"Example {s0['leak_id']}: paid ${s0['paid_usd']} vs in-program ${s0['in_program_price_usd']} ({s0['basis']}).",
-                           "fix": fix_t.format(scope=cl["scope"]), "fix_owner": owner,
+                           "explanation": f"{cl['n']:,} bookings share this cause. "
+                                          f"Example {s0['leak_id']}: paid ${s0['paid_usd']} against ${s0['in_program_price_usd']} in the program ({s0['basis']}).",
+                           "fix": fix_t, "fix_owner": owner,
                            "citations": [r["id"] for r in s0["records"]][:4], "bad_citations": 0,
-                           "text_by": "template (model unavailable)"})
+                           "text_by": "template"})
             done += 1
             emit(stage="explain", status="running", done=done, total=len(todo), worker=wi % CFG["workers"],
                  msg=cl["title"])
     for cl in clusters[top:]:
-        fix_t, owner = FIX_TEMPLATES.get(cl["root_cause"], ("Review these bookings.", "Program manager"))
-        cl.update({"cause_text": ROOT_CAUSES[cl["root_cause"]] + ".", "explanation": "", "fix": fix_t.format(scope=cl["scope"]),
+        fix_t, owner = fix_for(cl)
+        cl.update({"cause_text": ROOT_CAUSES[cl["root_cause"]] + ".", "explanation": "", "fix": fix_t,
                    "fix_owner": owner, "citations": [], "bad_citations": 0, "text_by": "template"})
     emit(stage="explain", status="done", done=len(todo), total=len(todo))

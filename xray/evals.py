@@ -93,13 +93,16 @@ def evaluate(truth_dir, leaks, links, cards, llm, gate):
                   if m in ("ticket_number", "traveler+date+amount", "hotel:stay", "model_select:stay")}
     lp, lr, lf = prf(len(pred_pairs & truth_pairs), len(pred_pairs - truth_pairs), len(truth_pairs - pred_pairs))
 
-    # normalization
-    n_ok = n_tot = 0
+    # normalization: category right, and supplier actually named (not "Unknown ...")
+    n_ok = n_tot = n_named = n_travel = 0
     for c in cards:
         x = rec.get(c["id"])
         if x and x["role"] in KIND_FOR_ROLE:
             n_tot += 1
             n_ok += c["norm"]["kind"] in KIND_FOR_ROLE[x["role"]]
+        if c["norm"]["kind"] in ("airline", "hotel", "ota", "travel_agency"):
+            n_travel += 1
+            n_named += not c["norm"]["canonical"].startswith("Unknown")
 
     # privacy: rescan every prompt that was built
     pii_hits = 0
@@ -128,6 +131,7 @@ def evaluate(truth_dir, leaks, links, cards, llm, gate):
         "savings_gap_error": round(est_gap / true_gap - 1, 4) if true_gap else 0,
         "link_precision": round(lp, 4), "link_recall": round(lr, 4),
         "merchant_accuracy": round(n_ok / n_tot, 4) if n_tot else 0,
+        "supplier_named": round(n_named / n_travel, 4) if n_travel else 0,
         "pii_in_prompts": pii_hits, "prompts_checked": len(llm.prompt_log),
     }
     return {

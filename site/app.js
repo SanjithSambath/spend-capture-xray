@@ -55,15 +55,15 @@ function setFix(id, v) {
   localStorage.setItem(FIXKEY, JSON.stringify(s));
 }
 window.decide = (id, v) => { setFix(id, v); refresh(); };
-/* Approved fixes, summed from the run's own savings ranges (top 20 fixes are proposed). */
+/* Approved fixes, summed from the run's own savings ranges (one proposed fix per leak). */
 function approved() {
   const st = fixState();
-  const list = RUN.clusters.slice(0, 20).filter((c) => st[c.id] === "approved");
+  const list = RUN.clusters.filter((c) => st[c.id] === "approved");
   return list.reduce((a, c) => ({ low: a.low + c.savings.low, base: a.base + c.savings.base, high: a.high + c.savings.high, n: a.n + 1 }), { low: 0, base: 0, high: 0, n: 0 });
 }
 const approvedLine = () => {
   const ap = approved();
-  return ap.n ? `<span class="ok-text">Approved ${range(ap)}</span> · ${ap.n} of 20 fixes` : `No fixes approved yet · <a href="#/fixes">Review fixes</a>`;
+  return ap.n ? `<span class="ok-text">Approved ${range(ap)}</span> · ${ap.n} of ${RUN.clusters.length} fixes` : `No fixes approved yet · <a href="#/fixes">Review fixes</a>`;
 };
 window.resetFixes = () => { localStorage.removeItem(FIXKEY); refresh(); };
 function refresh() {
@@ -136,7 +136,7 @@ async function route(keepScroll) {
   const params = Object.fromEntries(new URLSearchParams(qs || ""));
   const section = parts[0] === "leak" ? "leaks" : parts[0] || "overview";
   document.querySelectorAll(".rail nav a").forEach((a) => a.classList.toggle("on", a.dataset.nav === section));
-  document.getElementById("crumb").textContent = { overview: "Overview", leaks: "Leaks", fixes: "Fix queue", evals: "Evals", run: "Pipeline run", records: "Records" }[section] || "Overview";
+  document.getElementById("crumb").textContent = { overview: "Overview", leaks: "Leaks", fixes: "Fix queue", evals: "Evals", run: "Pipeline run", records: "Records", method: "How it works" }[section] || "Overview";
   if (!keepScroll && path !== lastPath) { window.scrollTo(0, 0); closeDrawer(); }
   lastPath = path;
   try {
@@ -147,6 +147,7 @@ async function route(keepScroll) {
     if (parts[0] === "evals") return evals();
     if (parts[0] === "run") return runView();
     if (parts[0] === "records") return records(params);
+    if (parts[0] === "method") return method();
     return overview();
   } catch (e) {
     $app.innerHTML = `<div class="notice">This view could not be loaded. ${esc(e.message)}</div>`;
@@ -162,7 +163,7 @@ function clusterCols(prefix = "") {
     { key: "cause", label: "Root cause", fmt: (v) => esc(v) },
     { key: "n", label: "Bookings", align: "r", fmt: (v, r) => link(int(v), { kind: "leaks", cluster: r.id }) },
     { key: "leaked", label: "Spend outside program", align: "r", fmt: (v, r) => (v ? link(money(v, { exact: true }), { kind: "leaks", cluster: r.id }, "leak") : `<span class="muted">In program</span>`) },
-    { key: "recoverable_spend", label: "Recoverable spend", align: "r", fmt: (v, r) => link(money(v, { exact: true }), { kind: "leaks", cluster: r.id, recoverable: "1" }) },
+    { key: "recoverable_spend", label: "Recoverable spend", align: "r", fmt: (v, r) => (r.leaked ? link(money(v, { exact: true }), { kind: "leaks", cluster: r.id, recoverable: "1" }) : `<span class="muted" title="Already booked in the program; the saving is the rate gap">Already in program</span>`) },
     { key: "save", label: "Recoverable savings", align: "r", sortVal: (r) => r.savings.base, fmt: (v, r) => link(range(r.savings), { kind: "leaks", cluster: r.id, recoverable: "1" }) },
     { key: "status", label: "Fix", sortVal: (r) => fixState()[r.id] || "", fmt: (v, r) => statusChip(fixState()[r.id]) },
   ];
@@ -172,36 +173,43 @@ const statusChip = (s) => (s === "approved" ? `<span class="status ok">Approved<
 
 function overview() {
   const m = RUN.meta, h = RUN.headline, c = m.counts;
-  const tops = clusterRows(RUN.clusters.slice(0, 10));
+  const rows = clusterRows(RUN.clusters);
   $app.innerHTML = `
-  ${pageHead("Spend capture overview", `${int(m.travelers)} travelers · ${int(c.card_lines)} card transactions, ${int(c.expense_entries)} expense entries, ${int(c.program_bookings)} program bookings and ${int(c.agency_invoice_lines)} agency invoice lines reconciled`,
-    `<a class="btn" href="#/run">${icon("play")}Run analysis</a><a class="btn btn-primary" href="#/fixes">Review fixes</a>`)}
-  ${scope()}
-  <div class="kpis">
-    ${kpi("Total travel spend", link(money(h.total_spend), { kind: "spend" }), `${int(h.leaked_bookings + h.rate_leaks)} bookings flagged`, "", "kpi-hero")}
-    ${kpi("Spend outside program", link(money(h.outside_spend), { kind: "spend", status: "leak" }, "leak"), `${pct(h.outside_share)} of total travel spend`, "", "kpi-leak")}
-    ${kpi("Recoverable spend", link(money(h.recoverable_spend), { kind: "leaks", recoverable: "1" }), "Could move into the program")}
-    ${kpi("Recoverable savings", link(range(h.savings), { kind: "leaks", recoverable: "1" }), `Base ${money(h.savings.base)} at ${pct(m.assumptions.realization.base, 0)} realization<div class="kpi-approved">${approvedLine()}</div>`)}
-    ${kpi("Program adoption", pct(h.adoption_by_booking, 0), `By booking · ${link(int(h.rate_leaks), { kind: "leaks", type: "L9" })} off-contract hotel rates`)}
+  ${pageHead("Spend capture overview", `How much of ${esc(m.client.name)}'s travel was booked outside the managed program, why, and what to fix. One pipeline run on synthetic data.`,
+    `<a class="btn" href="#/method">How it works</a><a class="btn btn-primary" href="#/fixes">Review fixes</a>`)}
+  <section class="guide">
+    <div class="guide-step"><span class="gs-n">1</span><div><b>Read</b> the client's exports: ${int(c.card_lines)} card transactions, ${int(c.expense_entries)} expense entries, ${int(c.program_bookings)} program bookings, ${int(c.agency_invoice_lines)} regional-agency invoice lines, the hotel program and the traveler list.</div></div>
+    <div class="guide-step"><span class="gs-n">2</span><div><b>Match</b> every travel charge to a program booking: ticket number for air; traveler, city, dates, chain and amount for hotels. No match means it was booked outside the program.</div></div>
+    <div class="guide-step"><span class="gs-n">3</span><div><b>Group</b> the misses by root cause into ${int(RUN.clusters.length)} leaks, size each one against the program price, and propose one fix per leak.</div></div>
+    <div class="guide-step"><span class="gs-n">4</span><div><b>Check</b> the result against the hidden answer key: ${pct(RUN.evals.v1.summary.precision)} precision, ${pct(RUN.evals.v1.summary.recall)} recall. <a href="#/evals">See evals</a></div></div>
+  </section>
+  <p class="hint">Every figure is a link to the records behind it.</p>
+  <div class="kpis kpis-4">
+    ${kpi("Total travel spend", link(money(h.total_spend), { kind: "spend" }), `${int(m.travelers)} travelers, 12 months`, "", "kpi-hero")}
+    ${kpi("Booked outside the program", link(money(h.outside_spend), { kind: "spend", status: "leak" }, "leak"), `${pct(h.outside_share)} of travel spend · ${int(h.leaked_bookings)} bookings`, "", "kpi-leak")}
+    ${kpi("Could move into the program", link(money(h.recoverable_spend), { kind: "leaks", recoverable: "1" }), "Where the program has a cheaper option")}
+    ${kpi("Savings if it moves", link(range(h.savings), { kind: "leaks", recoverable: "1" }), `Most likely ${money(h.savings.base)}<div class="kpi-approved">${approvedLine()}</div>`)}
   </div>
+  ${panel(`The ${int(RUN.clusters.length)} leaks <span class="muted h-sub">ranked by savings · select one for the evidence and the fix</span>`, table("top", clusterCols(), rows, { sort: "rank", dir: "asc", onRow: (r) => openClusterDrawer(r.id) }), { flush: true })}
   <div class="grid g-2-1">
-    ${panel("Spend outside program by month", `<div id="trend" class="chart-ph">Loading…</div>`, { right: `<span class="muted small">By travel date · USD</span>` })}
+    ${panel("Spend outside the program by month", `<div id="trend" class="chart-ph">Loading…</div>`, { right: `<span class="muted small">By travel date · USD</span>` })}
     ${panel("By category", legend() + hbars(RUN.breakdowns.category, "category", (r) => CATEGORY[r.key] || cap(r.key)))}
   </div>
-  ${panel("Top leaks", table("top", clusterCols(), tops, { sort: "rank", dir: "asc", onRow: (r) => openClusterDrawer(r.id) }), { flush: true, right: `<a href="#/leaks">View all ${int(RUN.clusters.length)} leaks</a>` })}
+  <details class="more"><summary>More breakdowns: region, line of business, supplier, leak type</summary>
   <div class="grid g-3">
     ${panel("By region", legend() + hbars(RUN.breakdowns.region, "region"))}
     ${panel("By line of business", legend() + hbars(RUN.breakdowns.lob, "lob"))}
-    ${panel("Top vendors outside program", legend() + hbars(RUN.breakdowns.vendor.slice(0, 7), "vendor"))}
+    ${panel("Top suppliers outside the program", legend() + hbars(RUN.breakdowns.vendor.slice(0, 7), "vendor"))}
   </div>
   ${panel("By leak type", table("types", [
       { key: "key", label: "Leak type", fmt: (v) => `${typeChip(v)} <span class="muted">${esc(LT()[v])}</span>` },
       { key: "n", label: "Bookings", align: "r", fmt: (v, r) => link(int(v), { kind: "leaks", type: r.key }) },
       { key: "leaked", label: "Spend outside program", align: "r", fmt: (v, r) => (v ? link(money(v, { exact: true }), { kind: "leaks", type: r.key }, "leak") : `<span class="muted">In program</span>`) },
-      { key: "recoverable", label: "Recoverable spend", align: "r", fmt: (v, r) => link(money(v, { exact: true }), { kind: "leaks", type: r.key, recoverable: "1" }) },
-      { key: "base", label: "Recoverable savings", align: "r", fmt: (v, r) => link(`${money(r.low)} – ${money(r.high)}`, { kind: "leaks", type: r.key, recoverable: "1" }) },
+      { key: "recoverable", label: "Recoverable spend", align: "r", fmt: (v, r) => (r.leaked ? link(money(v, { exact: true }), { kind: "leaks", type: r.key, recoverable: "1" }) : `<span class="muted">Already in program</span>`) },
+      { key: "base", label: "Savings", align: "r", fmt: (v, r) => link(`${money(r.low)} – ${money(r.high)}`, { kind: "leaks", type: r.key }) },
     ], RUN.breakdowns.leak_type, { sort: "base" }), { flush: true })}
-  <p class="footnote">Savings = max(0, price paid − in-program price) × realization (low ${pct(m.assumptions.realization.low, 0)}, base ${pct(m.assumptions.realization.base, 0)}, high ${pct(m.assumptions.realization.high, 0)}), with the in-program price ±5%. Markets without program hotels and loyalty stays at non-preferred chains are excluded from recoverable spend. Realization and the price band are assumptions.</p>`;
+  </details>
+  <p class="footnote">Savings per booking = (price paid − program price) × share realistically recaptured: ${pct(m.assumptions.realization.low, 0)} / ${pct(m.assumptions.realization.base, 0)} / ${pct(m.assumptions.realization.high, 0)} for low / most likely / high, with the program price ±5%. Bookings that were cheaper outside, markets with no program hotels, and loyalty stays at chains the program doesn't carry are not counted as movable. <a href="#/method">Method</a></p>`;
   drawTrend();
 }
 
@@ -210,6 +218,10 @@ async function drawTrend() {
   const el = document.getElementById("trend");
   if (!el) return;
   const months = sm.months;
+  const last = sm.last_date || "";
+  const lastMonth = months[months.length - 1];
+  const endOfLast = new Date(new Date(lastMonth + "-01T00:00:00").getFullYear(), new Date(lastMonth + "-01T00:00:00").getMonth() + 1, 0).getDate();
+  const partial = last.startsWith(lastMonth) && +last.slice(8, 10) < endOfLast - 3;
   const cats = ["hotel", "air", "travel_agency"];
   const agg = Object.fromEntries(months.map((m, i) => [m, { hotel: sm.hotel[i], air: sm.air[i], travel_agency: sm.travel_agency[i] }]));
   const max = Math.max(...months.map((m) => cats.reduce((a, c) => a + agg[m][c], 0)));
@@ -221,11 +233,13 @@ async function drawTrend() {
     let acc = 0;
     const x = L + i * bw + bw * 0.22, w = bw * 0.56;
     const segs = cats.map((c) => { const v = agg[m][c]; const r = `<rect x="${x}" y="${y(acc + v)}" width="${w}" height="${Math.max(0, y(acc) - y(acc + v))}" class="s-${c}"><title>${fmtMonth(m + "-01")} · ${c === "travel_agency" ? "Regional agency" : cap(c)}: ${money(v, { exact: true })}</title></rect>`; acc += v; return r; }).join("");
-    return segs + `<text x="${x + w / 2}" y="${H - 6}" class="ax" text-anchor="middle">${new Date(m + "-01T00:00:00").toLocaleDateString("en-US", { month: "short" })}</text>`;
+    const part = partial && m === lastMonth;
+    return `<g ${part ? 'class="partial"' : ""}>${segs}</g><text x="${x + w / 2}" y="${H - 6}" class="ax" text-anchor="middle">${new Date(m + "-01T00:00:00").toLocaleDateString("en-US", { month: "short" })}${part ? "*" : ""}</text>`;
   }).join("");
   el.className = "";
   el.innerHTML = `<div class="legend"><span class="lg s-hotel">Hotel</span><span class="lg s-air">Air</span><span class="lg s-travel_agency">Regional agency (air and hotel)</span></div>
-    <svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Spend outside program by month">${grid}${bars}</svg>`;
+    <svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Spend outside program by month">${grid}${bars}</svg>
+    ${partial ? `<div class="muted small">* ${fmtMonth(lastMonth + "-01")} is partial: the latest trip in the exports starts ${fmtDate(last)}.</div>` : ""}`;
 }
 
 /* ---------------- leaks list ---------------- */
@@ -269,13 +283,13 @@ async function leakDetail(cid, leakId) {
   <div class="kpis kpis-4">
     ${kpi("Bookings", link(int(cl.n), { kind: "leaks", cluster: cl.id }))}
     ${kpi("Spend outside program", cl.leaked ? link(money(cl.leaked), { kind: "leaks", cluster: cl.id }, "leak") : `<span class="muted">In program</span>`, "", "", "kpi-leak")}
-    ${kpi("Recoverable spend", link(money(cl.recoverable_spend), { kind: "leaks", cluster: cl.id, recoverable: "1" }))}
+    ${kpi("Recoverable spend", cl.leaked ? link(money(cl.recoverable_spend), { kind: "leaks", cluster: cl.id, recoverable: "1" }) : `<span class="muted">Already in program</span>`, cl.leaked ? "" : "Saving comes from fixing the rate")}
     ${kpi("Recoverable savings", link(range(cl.savings), { kind: "leaks", cluster: cl.id, recoverable: "1" }), `Base ${money(cl.savings.base)}`)}
   </div>
   <div class="grid g-2-1">
     ${panel("Root cause", `<p class="lead">${esc(cl.cause_text || RC()[cl.root_cause])}</p>${cl.explanation ? `<p>${esc(cl.explanation)}</p>` : ""}
       ${cites ? `<div class="kv-line"><span class="muted">Cited records</span> ${cites}</div>` : ""}
-      <div class="provenance">Narrative: ${esc(cl.text_by)}. Dollar figures are computed from the records, not by the model.</div>`)}
+      <div class="provenance">${cl.text_by === "model" ? "Written by Claude from the evidence records" : "Template text"}. Every dollar figure is computed in code from the records.</div>`)}
     ${panel("Proposed fix", fixBlock(cl))}
   </div>
   ${panel(`Example booking <span class="muted h-sub">${esc(u.id)} · ${esc(u.city || "Unknown city")} · ${fmtDate(u.date)} · Traveler ${esc(u.emp)} · ${esc(u.lob)}</span>`,
@@ -315,8 +329,9 @@ const REC_FIELDS = {
   booking: [["type", "Segment"], ["pnr", "PNR"], ["date", "Booked"], ["merchant", "Supplier"], ["route", "Route"], ["ticket", "Ticket"], ["dates", "Dates"], ["amount_usd", "Fare (USD)"], ["rate_code", "Rate code"], ["negotiated", "Negotiated"], ["nightly", "Nightly rate"], ["currency", "Currency"], ["channel", "Channel"]],
   invoice: [["invoice", "Invoice"], ["date", "Date"], ["service", "Service"], ["description", "Description"], ["amount_local", "Amount"], ["currency", "Currency"], ["city", "City"], ["name_match", "Traveler matched by"]],
 };
+const CAUSE_BY = { rule: "Decided by rules: the records settle it", model: "Decided by Claude from the comment and signals", fallback: "Most likely cause for this leak type (signals were mixed)" };
 const SRC_LABEL = { card: "Card transaction", expense: "Expense entry", booking: "Program booking", invoice: "Agency invoice" };
-const NORM = { rule: "Rules", llm: "Model", fallback: "Fallback rules" };
+const NORM = { rule: "Rules", llm: "Claude (cached answer)", fallback: "Card category code only" };
 
 function fieldVal(k, v) {
   if (k === "amount_usd") return money(v, { exact: true });
@@ -362,7 +377,7 @@ function priceCompare(u) {
   <dl class="kv"><dt>Basis</dt><dd>${esc(cap(u.cf_basis))}</dd><dt>Price gap</dt><dd>${money(Math.max(0, u.paid - cf), { exact: true })}</dd>
   <dt>Savings</dt><dd>${money(u.savings.low, { exact: true })} – ${money(u.savings.high, { exact: true })} <span class="muted">base ${money(u.savings.base, { exact: true })}</span></dd>
   <dt>Recoverable</dt><dd>${u.recoverable ? "Yes" : `No · ${esc(RC()[u.root_cause])}`}</dd>
-  <dt>Root cause</dt><dd>${esc(RC()[u.root_cause])} <span class="muted">· decided by ${esc(u.cause_method === "model" ? "model" : u.cause_method === "rule" ? "rules" : "fallback rules")}</span></dd>
+  <dt>Root cause</dt><dd>${esc(RC()[u.root_cause])} <span class="muted">· ${esc(CAUSE_BY[u.cause_method] || u.cause_method)}</span></dd>
   ${u.comment ? `<dt>Traveler comment</dt><dd>“${esc(u.comment)}”</dd>` : ""}</dl>`;
 }
 
@@ -391,12 +406,12 @@ function timeline(trip, u) {
 /* ---------------- fix queue ---------------- */
 function fixes() {
   const st = fixState();
-  const list = RUN.clusters.slice(0, 20);
+  const list = RUN.clusters;
   const sum = (pred) => list.filter(pred).reduce((a, c) => ({ low: a.low + c.savings.low, base: a.base + c.savings.base, high: a.high + c.savings.high, n: a.n + 1 }), { low: 0, base: 0, high: 0, n: 0 });
   const ap = sum((c) => st[c.id] === "approved"), pend = sum((c) => !st[c.id]), rej = sum((c) => st[c.id] === "rejected"), all = sum(() => true);
   const rows = list.map((c) => ({ ...c, rank: RUN.clusters.indexOf(c) + 1, save: c.savings.base, status: st[c.id] || "" }));
   $app.innerHTML = `
-  ${pageHead("Fix queue", `Proposed fixes for the top ${list.length} leaks. Approved fixes roll into the approved savings total.`, `<button class="btn" onclick="resetFixes()">Reset decisions</button>`)}
+  ${pageHead("Fix queue", `One proposed fix per leak. Approving a fix adds its savings range to the approved total on the overview.`, `<button class="btn" onclick="resetFixes()">Reset decisions</button>`)}
   <div class="kpis kpis-4">
     ${kpi("Approved savings", range(ap), `${ap.n} of ${list.length} fixes · base ${money(ap.base)}`, "", "kpi-ok")}
     ${kpi("Pending review", range(pend), `${pend.n} fixes`)}
@@ -429,8 +444,9 @@ function evals() {
     ["Savings (price-gap) error", "savings_gap_error", "err", "Price paid minus program price, recoverable leaks"],
     ["Record-linking precision", "link_precision", "pct", "Card transaction to program booking"],
     ["Record-linking recall", "link_recall", "pct", ""],
-    ["Merchant normalization accuracy", "merchant_accuracy", "pct", ""],
-    ["Personal data in model prompts", "pii_in_prompts", "pii", "Every prompt is checked before it is sent"],
+    ["Merchant category accuracy", "merchant_accuracy", "pct", "Airline, hotel, online agency, other agency, fee"],
+    ["Supplier named", "supplier_named", "pct", "Travel card lines resolved to a named airline, hotel brand or agency, or marked as an independent hotel"],
+    ["Personal data in model prompts", "pii_in_prompts", "pii", "Every prompt is scanned before use"],
   ];
   const fmt = (s, k, t) => {
     if (!s || s[k] == null) return "—";
@@ -476,14 +492,62 @@ function evals() {
     ], e1.per_type.map((r) => ({ ...r, r0: pt0.find((x) => x.type === r.type)?.recall })), { sort: "truth" }), { flush: true })}
   <div class="grid g-2">
     ${panel("Root cause by decision method (v1)", `<table class="dt dense"><thead><tr><th>Decided by</th><th class="r">Bookings</th><th class="r">Accuracy</th></tr></thead><tbody>
-      ${Object.entries(e1.root_cause.by_method).map(([k, v]) => `<tr><td>${esc({ rule: "Rules (data settles it)", model: "Model (reads comment and signals)", fallback: "Fallback rules (model unavailable)" }[k] || k)}</td><td class="r">${int(v.n)}</td><td class="r">${pct(v.accuracy)}</td></tr>`).join("")}</tbody></table>`, { flush: true })}
+      ${Object.entries(e1.root_cause.by_method).map(([k, v]) => `<tr><td>${esc({ rule: "Rules (the records settle it)", model: "Claude (reads the comment and signals)", fallback: "Most likely cause for the leak type (mixed signals)" }[k] || k)}</td><td class="r">${int(v.n)}</td><td class="r">${pct(v.accuracy)}</td></tr>`).join("")}</tbody></table>`, { flush: true })}
     ${panel("Dollars (v1)", `<table class="dt dense"><tbody>
       <tr><td>Planted spend outside program</td><td class="r">${money(e1.dollars.true_leaked, { exact: true })}</td></tr>
       <tr><td>Estimated spend outside program</td><td class="r">${money(e1.dollars.est_leaked, { exact: true })}</td></tr>
       <tr><td>Planted recoverable spend</td><td class="r">${money(e1.dollars.true_recoverable, { exact: true })}</td></tr>
       <tr><td>Estimated recoverable spend</td><td class="r">${money(e1.dollars.est_recoverable, { exact: true })}</td></tr>
-      <tr><td>Model calls · cache hits · spend</td><td class="r">${int(RUN.meta.llm.calls)} · ${int(RUN.meta.llm.cache_hits)} · $${RUN.meta.llm.spend_usd.toFixed(2)}</td></tr></tbody></table>`, { flush: true })}
+      <tr><td>Model answers used · live API calls</td><td class="r">${int(RUN.meta.llm.cache_hits + RUN.meta.llm.calls)} · ${int(RUN.meta.llm.calls)}</td></tr></tbody></table>`, { flush: true })}
   </div>`;
+}
+
+/* ---------------- how it works ---------------- */
+function method() {
+  const m = RUN.meta, c = m.counts, mu = m.model_use || {}, s1 = RUN.evals.v1.summary;
+  const sec = (title, body) => panel(title, `<div class="prose">${body}</div>`);
+  const LT_DEF = {
+    L1: "Air ticket bought directly from the airline (card charge with a ticket number that has no program booking).",
+    L2: "Hotel booked directly with the hotel or its brand site.",
+    L3: "Hotel booked through an online travel agency such as Expedia or Booking.com.",
+    L4: "Flight booked in the program, hotel for the same trip booked somewhere else.",
+    L5: "Trip booked through a regional agency that is not part of the program (Japan in this client).",
+    L9: "Hotel booked in the program but not at the negotiated rate.",
+  };
+  $app.innerHTML = `
+  ${pageHead("How it works", "What the pipeline reads, how it decides a booking is outside the program, how the money is sized, and where a model is used.")}
+  ${sec("What this is", `<p>A concept for finding travel spend that a managed program is missing, built for Long Lake. The client is synthetic: ${int(m.travelers)} travelers over 12 months, generated with a hidden answer key (the true channel, leak type, root cause and program price of every trip) so the output can be scored. Every number on every page comes from one pipeline run, and every number links to the records behind it.</p>`)}
+  ${sec("1 · What it reads", `<table class="dt dense"><thead><tr><th>Export</th><th>Where it comes from in practice</th><th class="r">Rows</th><th>Used for</th></tr></thead><tbody>
+    <tr><td>Corporate card transactions</td><td>Card issuer's commercial data feed</td><td class="r">${int(c.card_lines)}</td><td>What was actually paid, to whom, with airline ticket and hotel stay details</td></tr>
+    <tr><td>Expense entries</td><td>Expense tool export</td><td class="r">${int(c.expense_entries)}</td><td>Trip dates, hotel city behind online-agency charges, traveler comments</td></tr>
+    <tr><td>Program bookings</td><td>The travel management company's own booking records</td><td class="r">${int(c.program_bookings)}</td><td>The definition of "in program"</td></tr>
+    <tr><td>Regional agency invoices</td><td>Invoices from a local agency outside the program</td><td class="r">${int(c.agency_invoice_lines)}</td><td>Trips the card feed only shows as one agency charge</td></tr>
+    <tr><td>Hotel program</td><td>The client's negotiated hotel list and rates</td><td class="r">—</td><td>Program price for hotels; which markets have program hotels</td></tr>
+    <tr><td>Traveler list</td><td>HR directory</td><td class="r">${int(m.travelers)}</td><td>Joins the files; region and line of business</td></tr></tbody></table>
+    <p class="muted small">Names, emails and card numbers are replaced with hashed IDs before anything else runs. Only travel merchants are in this card feed; a real feed would first be filtered by merchant category code.</p>`)}
+  ${sec("2 · How a booking is marked in or out of the program", `<p>The program's booking records are the source of truth. A charge counts as in program only if it matches a program booking.</p>
+    <ul class="list">
+      <li><b>Air.</b> An airline charge looks the same whether the program or the airline's website issued the ticket, so the ticket number on the card charge is matched to the program booking. Ticket with no program booking: booked direct. No ticket number on the charge: matched on traveler, date and amount.</li>
+      <li><b>Hotel.</b> Program hotels are also paid at checkout, so the charge is matched on traveler, city, dates, chain and amount (nights × rate × tax). No match: booked direct or through an online agency, depending on the merchant.</li>
+      <li><b>Agencies.</b> The program agency's own fees are in program. Online travel agencies and any other agency are outside it; regional-agency charges are tied to their invoices to see the trip underneath.</li>
+      <li><b>Not travel bookings.</b> Conference fees, bag and seat fees, hotel incidentals and refunded personal trips are planted as decoys and should not be flagged. ${int(s1.decoys_flagged)} of ${int(s1.decoys_total)} were.</li>
+    </ul>
+    <p>Bookings are then rebuilt into trips per traveler (flight out, hotel, flight back). That is how a program flight with a hotel booked elsewhere is found: neither record looks wrong on its own.</p>`)}
+  ${sec("3 · The six kinds of leak", `<table class="dt dense"><tbody>${Object.keys(LT_DEF).map((k) => `<tr><td style="width:170px">${typeChip(k)}</td><td>${esc(LT_DEF[k])}</td></tr>`).join("")}</tbody></table>`)}
+  ${sec("4 · Root cause", `<p>Each flagged booking gets one cause. Rules decide where the records settle it: a ticket bought within 2 days of departure is last-minute; a market with no program hotels is a content gap; a traveler who keeps booking the same chain or airline is a loyalty case; a price below the program's is "cheaper outside". Where the signals are mixed, a reason named in the traveler's expense comment decides it; failing that, the most likely cause for that leak type is used. Root-cause accuracy against the answer key: ${pct(s1.root_cause_accuracy)}.</p>
+    <table class="dt dense"><tbody>${Object.entries(RC()).map(([k, v]) => `<tr><td style="width:280px">${esc(v)}</td><td class="muted">${esc({ loyalty: "Traveler books the airline or hotel brand they hold status with", last_minute: "Bought close to departure, outside the booking tool", price: "Traveler found a lower price outside the program", content_gap: "The program has no hotels in that city", attachment_gap: "Flight booked in the program, hotel not added", regional_agency: "A country books through its own local agency", rate_not_loaded: "Program hotel booked, negotiated rate not applied" }[k] || "")}</td></tr>`).join("")}</tbody></table>`)}
+  ${sec("5 · How the money is sized", `<ul class="list">
+      <li><b>Program price</b> for each flagged booking: for hotels, the negotiated rate in that city (same chain where the program has one) × nights × tax; for air, the program's own fares on the same route and cabin, or a distance-based fare model where the program has no fares on that route.</li>
+      <li><b>Savings</b> = (price paid − program price) × the share realistically recaptured: ${pct(m.assumptions.realization.low, 0)} low, ${pct(m.assumptions.realization.base, 0)} most likely, ${pct(m.assumptions.realization.high, 0)} high, with the program price moved ±5%. Never below zero.</li>
+      <li><b>Not counted as movable:</b> bookings that were cheaper outside, cities with no program hotels, and loyalty stays at chains the program doesn't carry in that city.</li>
+      <li>The realization shares and the ±5% band are assumptions, not measured.</li></ul>`)}
+  ${sec("6 · Where a model is used, and where it isn't", `<p>Code computes every dollar, every match and every rule. A model (Claude) only reads messy text and writes the narrative:</p>
+    <ul class="list">
+      <li><b>Merchant names</b> the rules can't read: ${int(mu.merchant_descriptors || 0)} unique descriptors (${int(mu.merchant_lines_by_model || 0)} card lines).</li>
+      <li><b>Unclear hotel matches:</b> picks one of the candidate program bookings or none, for ${int(mu.hotel_matches || 0)} charges.</li>
+      <li><b>Leak write-ups:</b> title, root cause, explanation, fix and owner for ${int(mu.clusters_written_by_model || 0)} of ${int(mu.clusters || 0)} leaks, citing record IDs that are checked against the evidence.</li></ul>
+    <p>Every prompt is scanned for personal data before use (${int(s1.pii_in_prompts)} found in ${int(s1.prompts_checked)}). In this deployment the model's answers were written ahead of the run and are replayed from a cache: ${int(m.llm.cache_hits)} answers used, ${int(m.llm.calls)} live API calls.</p>`)}
+  ${sec("7 · Known limits", `<ul class="list">${(m.weak_spots || []).map((w) => `<li>${esc(w)}</li>`).join("")}<li>The synthetic exports are cleaner than real ones; the real test is one client's actual files.</li></ul>`)}`;
 }
 
 /* ---------------- run ---------------- */
@@ -637,7 +701,7 @@ async function records(p) {
     ${pageHead("Records", "Flagged bookings behind the selected figure. Select a row for matched records, root cause and fix.")}
     ${tabs}
     <div class="toolbar">${chips}${chips ? `<a href="#/records?kind=leaks">Clear filters</a>` : ""}
-      <div class="toolbar-sum">${int(rows.length)} bookings · <span class="leak">${money(s.leaked, { exact: true })}</span> outside program · ${money(s.rec, { exact: true })} recoverable · ${money(s.low, { exact: true })} – ${money(s.high, { exact: true })} savings</div></div>
+      <div class="toolbar-sum">${int(rows.length)} bookings · ${s.leaked ? `<span class="leak">${money(s.leaked, { exact: true })}</span> outside program · ${money(s.rec, { exact: true })} recoverable` : "Booked in the program at the wrong rate"} · ${money(s.low, { exact: true })} – ${money(s.high, { exact: true })} savings</div></div>
     ${panel("", table("leaksrec", bookingCols(), rows.map((u) => ({ ...u, save: u.savings.base })), { sort: "save", limit, more: q({ ...p, limit: limit + 500 }), onRow: (r) => openBookingDrawer(r.id) }), { flush: true })}`;
   }
 }
@@ -705,7 +769,7 @@ window.openBookingDrawer = async (id) => {
     </div>
     <section class="dr-sec"><h3>Matched records</h3>${matchedTable(list, u.id)}</section>
     <section class="dr-sec"><h3>Root cause</h3><p class="lead">${esc(RC()[u.root_cause])}</p>
-      <dl class="kv"><dt>Decided by</dt><dd>${u.cause_method === "model" ? "Model, from comment and signals" : u.cause_method === "rule" ? "Rules, from the records" : "Fallback rules"}</dd><dt>Recoverable</dt><dd>${u.recoverable ? "Yes" : "No"}</dd><dt>Program price basis</dt><dd>${esc(cap(u.cf_basis))}</dd>${u.comment ? `<dt>Traveler comment</dt><dd>“${esc(u.comment)}”</dd>` : ""}</dl></section>
+      <dl class="kv"><dt>Decided by</dt><dd>${esc(CAUSE_BY[u.cause_method] || u.cause_method)}</dd><dt>Recoverable</dt><dd>${u.recoverable ? "Yes" : "No"}</dd><dt>Program price basis</dt><dd>${esc(cap(u.cf_basis))}</dd>${u.comment ? `<dt>Traveler comment</dt><dd>“${esc(u.comment)}”</dd>` : ""}</dl></section>
     ${cl ? `<section class="dr-sec"><h3>Proposed fix <span class="muted h-sub">${esc(cl.title)}</span></h3>${fixBlock(cl)}</section>` : ""}
     <div class="dr-foot">${cl ? `<a class="btn btn-primary" href="#/leak/${cl.id}/${u.id}">Open in leak analysis</a>` : ""}</div>`);
 };

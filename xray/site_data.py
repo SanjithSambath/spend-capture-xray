@@ -54,7 +54,9 @@ def split(leaks, records, trips, period, site: Path):
         i = pos.get((u.get("date") or "")[:7])
         if i is not None and u["leaked"]:
             series[u["category"] if u["category"] in cats else "hotel"][i] += u["leaked"]
-    dump(site / "summary.json", {"months": months, **{c: [round(v, 2) for v in s] for c, s in series.items()}})
+    last = max((u.get("date") or "" for u in leaks), default="")
+    dump(site / "summary.json", {"months": months, "last_date": last,
+                                 **{c: [round(v, 2) for v in s] for c, s in series.items()}})
 
     # compact index
     rows = []

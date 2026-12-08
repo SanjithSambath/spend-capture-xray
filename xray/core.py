@@ -450,7 +450,7 @@ def detect(t, trips, ctx: Ctx):
                           R.CHAINS.get(b["chain"], ("",))[0], leaks[-1]["id"] if rate_leak else "", rate_leak)
             elif s["kind"] in ("direct_hotel", "ota_hotel"):
                 lt = "L4" if has_program_air else ("L3" if s["kind"] == "ota_hotel" else "L2")
-                city = s["city"]
+                city = s["city"] or tr.get("dest_city")   # OTA charges carry the OTA's city, not the hotel's
                 info = CITY_INFO.get(city or "", {})
                 tax = R.HOTEL_TAX.get(info.get("country"), 0.12)
                 nights = int(fnum(c["nights"], 0)) or ((s["end"] - s["start"]).days if s.get("end") and s.get("start") else 1)
@@ -458,7 +458,7 @@ def detect(t, trips, ctx: Ctx):
                 chain = c["norm"]["chain"]
                 neg, basis = ctx.negotiated_nightly_usd(city, chain) if city else (None, "unknown market")
                 cf = nights * neg * (1 + tax) if neg else None
-                sig = {"market_has_program_hotels": bool(ctx.props_by_city.get(city or "")),
+                sig = {"market_has_program_hotels": bool(ctx.props_by_city.get(city)) if city else None,
                        "chain": chain, "chain_is_preferred_in_market": ctx.chain_preferred(city, chain) if chain else False,
                        "traveler_chain_share": round(_share(chains, chain), 2) if chain else 0,
                        "traveler_stays": sum(chains.values()),

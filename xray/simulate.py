@@ -477,7 +477,7 @@ class Sim:
         tr["true_amount"] += paid
         tr["leaked_amount"] += paid
         tr["counterfactual_cost"] += round(prog, 2)
-        tr["recoverable"] = 1
+        tr["recoverable"] = 1 if paid > prog else 0   # cheaper outside: moving it in saves nothing
         tr["leak_record_id"] = rec["TRANS_ID"]
         self.emit_expense(e, tr["trip_id"], rec, "Airfare",
                           comment=self.comment(e, cause, R.AIRPORTS[dest][0], R.AIRLINES[carrier][0].title()),
@@ -595,6 +595,8 @@ class Sim:
             cf = nights * (prop["NEGOTIATED_RATE"] * R.FX_TO_USD[cur] if prop else neg_usd) * (1 + tax)
             # loyalty stay at a chain with no preferred property in that city cannot be recaptured
             recoverable = 0 if (cause == "loyalty" and not same) else 1
+            if paid <= cf:
+                recoverable = 0   # cheaper outside: moving it in saves nothing
         tr["counterfactual_cost"] += cf
         tr["recoverable"] = recoverable
         tr["leak_record_id"] = rec["TRANS_ID"]
@@ -643,7 +645,7 @@ class Sim:
         tr["true_amount"] += paid
         tr["leaked_amount"] += paid
         tr["counterfactual_cost"] += sum(l[4] for l in lines)
-        tr["recoverable"] = 1
+        tr["recoverable"] = 1 if paid > sum(l[4] for l in lines) else 0
         tr["leak_record_id"] = rec["TRANS_ID"]
         self.emit_expense(e, tr["trip_id"], rec, "Travel Agency", comment=self.comment(e, "regional_agency", city),
                           city=city, start=dep.isoformat(), end=ret.isoformat(), vendor=R.REGIONAL_AGENCY)

@@ -348,3 +348,18 @@ select { font: inherit; height: 32px; border: 1px solid var(--line); border-radi
 @media (max-width: 420px) {
   .kpis, .kpis-4 { grid-template-columns: 1fr; }
 }
+
+/* overview guide + how it works */
+.guide { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); margin-bottom: var(--s2); }
+.guide-step { display: flex; gap: var(--s2); font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+.guide-step b { color: var(--ink); }
+.gs-n { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--blue-50); color: var(--gbt-blue); font-weight: 700; font-size: 12px; display: grid; place-items: center; }
+.hint { font-size: 12px; color: var(--ink-3); margin: 0 0 var(--s3); }
+details.more { margin-bottom: var(--s4); }
+details.more > summary { cursor: pointer; color: var(--link-dark); font-weight: 600; font-size: 13px; padding: var(--s2) 0; margin-bottom: var(--s2); }
+.chart .partial { opacity: 0.45; }
+.prose { max-width: 920px; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }
+.prose p { margin: 0 0 var(--s3); }
+.prose b { color: var(--ink); }
+.prose .dt { margin-bottom: var(--s3); }
+@media (max-width: 900px) { .guide { grid-template-columns: 1fr; } }

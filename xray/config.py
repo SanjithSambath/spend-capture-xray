@@ -78,7 +78,7 @@ VERSION_NOTES = {
 }
 
 WEAK_SPOT_REASONS = {
-    "L1": "direct tickets whose card line arrives without the airline addendum (no ticket number or route) look like airline fees",
+    "L1": "direct tickets whose card line arrives without the airline addendum (no ticket number or route), so they look like airline fees",
     "L2": "hotel stays whose card line can't be placed in a city and dates",
     "L3": "OTA charges with no expense entry to give city and dates",
     "L4": "hotel charges that land outside the flight's trip window",

@@ -3,7 +3,7 @@
 Finds the corporate travel spend that is bought outside the managed travel program, sizes what it
 costs, explains why each leak happened, and proposes fixes a person can approve.
 
-**All data here is synthetic.** "AgentMail" is a fictional 60,000-person
+**All data here is synthetic.** "AgentMail" is a synthetic 4,000-traveler
 client generated with planted ground truth. No real company, traveler or card appears anywhere.
 
 ## The problem
@@ -21,16 +21,16 @@ Synthetic client, 4,000 traveling employees, 2025-12-01 to 2026-11-30, pipeline 
 | | |
 |---|---|
 | Travel spend outside the program | **$6.84M of $20.53M** (33.3%) |
-| Recoverable spend (could move into the program) | **$5.34M** |
-| Recoverable savings (range) | **$409K–$1.00M** (base $670K) |
+| Recoverable spend (could move into the program) | **$4.89M** |
+| Recoverable savings (range) | **$409K–$999K** (base $670K) |
 
 Top leaks:
 
-1. **Program flights without a program hotel** · $198K–$468K recoverable savings · 2,950 bookings. Fix: Prompt for a program hotel at flight booking and send a post-booking nudge (all regions).
-2. **Japan books through a local agency** · $78K–$221K recoverable savings · 751 bookings. Fix: Consolidate Japan onto the global program: route the local agency's bookings through the program or onboard it as a partner.
-3. **Last-minute tickets bought direct** · $58K–$115K recoverable savings · 426 bookings. Fix: Speed up last-minute booking for all teams: mobile booking and a 24h agent line.
-4. **Marriott loyalty bookings outside the program** · $5K–$14K recoverable savings · 267 bookings. Fix: Make Marriott bookable in the program with loyalty points and member benefits, and tell travelers.
-5. **Hilton loyalty bookings outside the program** · $5K–$13K recoverable savings · 310 bookings. Fix: Make Hilton bookable in the program with loyalty points and member benefits, and tell travelers.
+1. **Program flights with the hotel booked elsewhere** · $198K–$468K recoverable savings · 2,951 bookings. Fix: Offer a program hotel at the moment a flight is booked, and remind travelers who have a program flight but no hotel three days before departure.
+2. **Japan-based travelers book through a local agency** · $78K–$221K recoverable savings · 751 bookings. Fix: Move the Japan office onto the global program: give travelers there program access with local-language support, or onboard Kaito Business Travel as a program partner that books at program fares and reports its bookings.
+3. **Last-minute tickets bought direct from the airline** · $58K–$115K recoverable savings · 426 bookings. Fix: Make urgent booking through the program faster than going direct: a 24-hour agent line and mobile booking, with approval after the fact for trips inside 48 hours.
+4. **Program hotels booked without the negotiated rate** · $37K–$90K recoverable savings · 557 bookings. Fix: Audit rate loading at the affected program hotels, starting with Seattle, Zurich, Boston, London and Paris, and correct the rate codes so the negotiated rate shows first in the booking tool.
+5. **Frequent flyers booking their preferred airline direct** · $19K–$54K recoverable savings · 505 bookings. Fix: Tell frequent flyers that program tickets earn the same miles and status credit, add their loyalty numbers to their program profiles, and check that the booking tool shows the airlines' own direct fares.
 
 ## Architecture
 
@@ -67,11 +67,11 @@ amount, in-program price, recoverable flag and decoy flag.
 | Leak type accuracy | 99.3% | **99.3%** |
 | Root-cause accuracy | 94.3% | **94.4%** |
 | Leaked-spend error | -6.5% | **-1.8%** |
-| Recoverable-spend error | -4.6% | **+1.7%** |
-| Savings (price-gap) error | -1.2% | **-1.4%** |
+| Recoverable-spend error | -5.2% | **+1.7%** |
+| Savings (price-gap) error | -1.3% | **-1.5%** |
 | Record linking precision / recall | 100.0% / 96.8% | 100.0% / 96.8% |
 | Merchant normalization accuracy | 100.0% | **100.0%** |
-| Personal data found in model prompts | 0 in 245 prompts | 0 in 245 prompts |
+| Personal data found in model prompts | 0 in 227 prompts | 0 in 227 prompts |
 
 | Leak type | Planted | Recall v0 | Recall v1 |
 |---|---:|---:|---:|
@@ -85,13 +85,13 @@ amount, in-program price, recoverable flag and decoy flag.
 **What changed in v1.** v0's biggest miss: the regional agency's invoice names the traveler (often family name first, no staff number), the name matched several employees, so the invoice never joined a traveler and its card charge was treated as an agency fee. Fix: Regional-agency charges on the card feed are flagged as leaks even when the agency's invoice can't be tied to a traveler, and invoice traveler names that collide across the company are narrowed to employees based in the agency's country.
 
 Known weak spots:
-- L1 recall 86.2%: direct tickets whose card line arrives without the airline addendum (no ticket number or route) look like airline fees.
-- L2 recall 96.0%: hotel stays whose card line can't be placed in a city and dates.
-- L3 recall 97.0%: OTA charges with no expense entry to give city and dates.
-- Root cause 94.4%: most common confusion is planted 'loyalty' read as 'attachment_gap' (366 bookings) when neither the data nor the comment says why.
-- 3 of 16,304 decoys flagged; synthetic feeds are cleaner than real exports.
+- Air booked direct with the airline: 86.2% found. Misses are direct tickets whose card line arrives without the airline addendum (no ticket number or route), so they look like airline fees.
+- Hotel booked on the brand's site: 96.0% found. Misses are hotel stays whose card line can't be placed in a city and dates.
+- Hotel booked through an OTA: 97.0% found. Misses are OTA charges with no expense entry to give city and dates.
+- Root cause: 94.4% right. The most common miss is "Loyalty status / member rate" read as "Hotel not attached to the program flight" (367 bookings), where neither the records nor the comment say why.
+- 3 of 16,304 non-booking charges (fees, incidentals, refunds) wrongly flagged.
 
-Model use this run: 0 calls, 0 cache hits, $0.00 spent (mode: off).
+Model use this run: 0 calls, 48 cache hits, $0.00 spent (mode: cache-only).
 Every prompt is checked for personal data before it is sent or looked up; the test suite asserts none gets through.
 
 ## How it works

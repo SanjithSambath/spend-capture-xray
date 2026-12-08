@@ -252,6 +252,11 @@ def run(run_name="default", version=1, offline=False, sink=None, workers=8, shar
        msg=f"precision {result['evals']['detection']['precision']:.1%} · recall {result['evals']['detection']['recall']:.1%}")
     result["meta"]["runtime_s"] = round(time.time() - T0, 1)
     result["meta"]["llm"] = llm.stats()
+    result["meta"]["model_use"] = {
+        "merchant_descriptors": norm_stats.get("unique_misses", 0), "merchant_lines_by_model": norm_stats.get("by_llm", 0),
+        "hotel_matches": len(asks), "hotel_picked_by_model": sum(1 for a in (answers or []) if a not in (False,)),
+        "root_cause_by_model": cause_stats.get("model", 0),
+        "clusters": len(clusters), "clusters_written_by_model": sum(1 for c in clusters if c.get("text_by") == "model")}
     ev(stage="run", status="done", msg=f"done in {result['meta']['runtime_s']}s", headline=result["headline"])
     result["events"] = ev.items
     result["_llm"] = llm
@@ -397,14 +402,14 @@ def export(result_v1, result_v0=None, site_dir=None):
     ws = []
     for row in r["evals"]["per_type"]:
         if row["recall"] < 0.97:
-            ws.append(f"{row['type']} recall {row['recall']:.1%}: {WEAK_SPOT_REASONS[row['type']]}.")
+            ws.append(f"{LEAK_TYPES[row['type']]}: {row['recall']:.1%} found. Misses are {WEAK_SPOT_REASONS[row['type']]}.")
     rc = r["evals"]["root_cause"]
     if rc["confusions"]:
         top = rc["confusions"][0]
-        ws.append(f"Root cause {rc['accuracy']:.1%}: most common confusion is planted '{top['truth']}' "
-                  f"read as '{top['pred']}' ({top['n']} bookings) when neither the data nor the comment says why.")
+        ws.append(f"Root cause: {rc['accuracy']:.1%} right. The most common miss is \"{ROOT_CAUSES.get(top['truth'], top['truth'])}\" "
+                  f"read as \"{ROOT_CAUSES.get(top['pred'], top['pred'])}\" ({top['n']:,} bookings), where neither the records nor the comment say why.")
     s1 = r["evals"]["summary"]
-    ws.append(f"{s1['decoys_flagged']} of {s1['decoys_total']:,} decoys flagged; synthetic feeds are cleaner than real exports.")
+    ws.append(f"{s1['decoys_flagged']} of {s1['decoys_total']:,} non-booking charges (fees, incidentals, refunds) wrongly flagged.")
     run["meta"]["weak_spots"] = ws
     run["leak_count"] = len(leaks)
     (site / "run.json").write_text(json.dumps(run, default=str))
